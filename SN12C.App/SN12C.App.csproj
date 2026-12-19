@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>SN12C.App</RootNamespace>
+    <AssemblyName>SN12C</AssemblyName>
+    <ApplicationIcon>Assets\SN12C.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+    <Product>SN-12C</Product>
+    <Company>GigaRip LLC</Company>
+    <Copyright>Copyright © 2026 GigaRip LLC</Copyright>
+    <Description>An HP-12C financial calculator</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SN12C.Engine\SN12C.Engine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\SN12C.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SN12C.App.Tests" />
+  </ItemGroup>
+
+</Project>
