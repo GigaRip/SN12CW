@@ -58,6 +58,8 @@ function Publish-Object([string]$File, [string]$Name, [string]$ContentType, [str
 if (-not (Get-Command wrangler -ErrorAction SilentlyContinue)) {
     throw 'wrangler not found: npm install -g wrangler, then wrangler login.'
 }
+# Wrangler otherwise prints a banner with every command.
+$env:WRANGLER_HIDE_BANNER = 'true'
 
 # --- Require a clean, fully-pushed checkout ---------------------------------
 # The build is of the working directory and the tag written at the end marks HEAD, so a
