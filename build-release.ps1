@@ -13,8 +13,7 @@
 #     the identity you sign in with. Owning the account does not grant it.
 #   - A sign-in. With the Azure CLI installed, "az login" beforehand is used; without it,
 #     a browser window asks you to sign in. A personal Microsoft account can only sign in
-#     to a named directory: pass its Tenant ID (Microsoft Entra ID > Overview in the
-#     portal) with -Tenant, or set AZURE_TENANT_ID.
+#     to a named directory, so the sign-in goes to the one below; -Tenant names another.
 #   - The Windows SDK (for signtool.exe) and the .NET 10 runtime, which the signing
 #     client runs on: winget install Microsoft.DotNet.Runtime.10
 #
@@ -22,7 +21,8 @@
 
 [CmdletBinding()]
 param(
-    [string]$Tenant = $env:AZURE_TENANT_ID,
+    # The directory to sign in to: Tenant ID under Microsoft Entra ID in the Azure portal.
+    [string]$Tenant = 'a7e38700-1823-4b60-8b68-a9ebc62e6104',
     [switch]$NoSign
 )
 
@@ -99,7 +99,7 @@ if (-not $NoSign) {
         ExcludeCredentials     = @('ManagedIdentityCredential', 'WorkloadIdentityCredential')
     } | ConvertTo-Json | Set-Content $Metadata -Encoding utf8
 
-    if ($Tenant) { $env:AZURE_TENANT_ID = $Tenant }
+    $env:AZURE_TENANT_ID = $Tenant
     Write-Host "==> Signing as $CertificateProfile ($SigningAccount)"
     Invoke-Checked 'Signing' {
         & $SignTool.FullName sign /v /fd SHA256 /tr $TimestampServer /td SHA256 /dlib $Dlib /dmdf $Metadata $Exe
