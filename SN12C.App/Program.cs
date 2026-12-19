@@ -17,6 +17,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SN12C.Engine;
+using Velopack;
 
 namespace SN12C.App;
 
@@ -33,6 +34,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] arguments)
     {
+        // The installer and its updater start the app with orders of their own, when it is
+        // installed, updated or removed. This carries them out, and must come first.
+        VelopackApp.Build().Run();
+
         // SN12C --render <folder> [keys...] draws both faces to PNG files, after pressing
         // the keys named, and exits. Used for screenshots.
         if (arguments.Length >= 2 && arguments[0] == "--render") return Render(arguments[1], arguments[2..]);
@@ -56,7 +61,10 @@ internal static class Program
         var settings = Storage.LoadSettings();
         KeySound.IsEnabled = settings.KeyClick;
         var model = new CalculatorModel(Storage.LoadState(), Storage.SaveState);
-        return application.Run(new MainWindow(model, settings, Storage.SaveSettings));
+        var updater = new Updater();
+        var result = application.Run(new MainWindow(model, settings, Storage.SaveSettings, updater));
+        updater.ApplyOnExit();
+        return result;
     }
 
     private static int Render(string folder, string[] keys)

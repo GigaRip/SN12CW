@@ -1,19 +1,23 @@
-# build-release.ps1 — build SN12C.exe for release, sign it with Azure Artifact Signing,
-# and zip it.
+# build-release.ps1 — build the SN-12C installer and update package, signed with Azure
+# Artifact Signing, without publishing anything. release.ps1 publishes releases.
 #
 # Usage:
-#   .\build-release.ps1              test, publish, sign, zip
-#   .\build-release.ps1 -NoSign      build and zip only (SmartScreen will warn elsewhere)
+#   .\build-release.ps1              test, publish, sign, package
+#   .\build-release.ps1 -NoSign      package only (SmartScreen will warn elsewhere)
 #
-# The exe is a single self-contained file: it needs no .NET installed where it runs.
-# The zip lands in artifacts\, which git ignores.
+# The packages land in artifacts\releases, which git ignores:
+#   SN12C-win-Setup.exe         the installer to hand to someone
+#   SN12C-<version>-full.nupkg  the same version as the updater takes it
+#   releases.win.json           the feed the updater reads
+# The app carries its own .NET, so nothing else has to be installed where it runs.
 #
 # One-time prerequisites for signing:
 #   - The "Artifact Signing Certificate Profile Signer" role on the signing account, for
 #     the identity you sign in with. Owning the account does not grant it.
-#   - A sign-in. With the Azure CLI installed, "az login" beforehand is used; without it,
-#     a browser window asks you to sign in. A personal Microsoft account can only sign in
-#     to a named directory, so the sign-in goes to the one below; -Tenant names another.
+#   - A sign-in with the Azure CLI, which is remembered from then on:
+#       winget install Microsoft.AzureCLI
+#       az login --tenant <the Tenant ID below>
+#     Without it a browser window asks you to sign in, once for every file signed.
 #   - The Windows SDK (for signtool.exe) and the .NET 10 runtime, which the signing
 #     client runs on: winget install Microsoft.DotNet.Runtime.10
 #
@@ -21,6 +25,12 @@
 
 [CmdletBinding()]
 param(
+    # The version to build. Left out, it is the one in the project file.
+    [string]$Version,
+    # Where the packages go. A version already there is what the new one's delta is made from.
+    [string]$ReleasesDir,
+    # A Markdown file of release notes to put in the package.
+    [string]$ReleaseNotes,
     # The directory to sign in to: Tenant ID under Microsoft Entra ID in the Azure portal.
     [string]$Tenant = 'a7e38700-1823-4b60-8b68-a9ebc62e6104',
     [switch]$NoSign
@@ -31,6 +41,9 @@ Set-StrictMode -Version Latest
 
 $Project = 'SN12C.App\SN12C.App.csproj'
 $Runtime = 'win-x64'
+# The name the app is installed and updated under. It names the install folder and the
+# packages, and a copy installed under one name never sees updates published under another.
+$PackId = 'SN12C'
 # The account's "Account URI" in the Azure portal. It goes with the account's region.
 $Endpoint = 'https://eus.codesigning.azure.net'
 $SigningAccount = 'softwarenerd-signing'
@@ -39,7 +52,7 @@ $SigningClient = 'Microsoft.ArtifactSigning.Client'
 $SigningClientVersion = '1.0.151'
 $TimestampServer = 'http://timestamp.acs.microsoft.com'
 $OutDir = Join-Path $PSScriptRoot 'artifacts'
-$BuildDir = Join-Path $OutDir 'release'
+$BuildDir = Join-Path $OutDir 'build'
 
 function Invoke-Checked([string]$What, [scriptblock]$Command) {
     & $Command
@@ -47,26 +60,38 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
 }
 
 Set-Location $PSScriptRoot
-$Version = (dotnet msbuild $Project -getProperty:Version).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $Version) { throw 'Could not read the version from the project.' }
-$Name = "SN12C-$Version-$Runtime"
+if (-not $Version) {
+    $Version = (dotnet msbuild $Project -getProperty:Version).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $Version) { throw 'Could not read the version from the project.' }
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "'$Version' is not a version (x.y.z)." }
+if (-not $ReleasesDir) { $ReleasesDir = Join-Path $OutDir 'releases' }
+if ($ReleaseNotes -and -not (Test-Path $ReleaseNotes)) { throw "Release notes '$ReleaseNotes' not found." }
 
 if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
-New-Item -ItemType Directory -Force $BuildDir | Out-Null
+New-Item -ItemType Directory -Force $BuildDir, $ReleasesDir | Out-Null
+$ReleasesDir = (Resolve-Path $ReleasesDir).Path
 
 Write-Host "==> Testing"
 Invoke-Checked 'The tests' { dotnet test --nologo -v quiet }
+Invoke-Checked 'Restoring the packaging tool' { dotnet tool restore | Out-Null }
 
 Write-Host "==> Publishing SN-12C $Version for $Runtime"
 $PublishDir = Join-Path $BuildDir 'publish'
 Invoke-Checked 'Publishing' {
     dotnet publish $Project --nologo -v quiet -c Release -r $Runtime --self-contained `
-        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:EnableCompressionInSingleFile=true -p:DebugType=none -o $PublishDir
+        -p:Version=$Version -p:DebugType=none -o $PublishDir
 }
-$Exe = Join-Path $PublishDir 'SN12C.exe'
-if (-not (Test-Path $Exe)) { throw "Publishing left no $Exe." }
+if (-not (Test-Path (Join-Path $PublishDir 'SN12C.exe'))) { throw "Publishing left no SN12C.exe." }
 
+$Pack = @(
+    'pack', '--packId', $PackId, '--packVersion', $Version, '--packDir', $PublishDir,
+    '--mainExe', 'SN12C.exe', '--packTitle', 'SN-12C', '--packAuthors', 'GigaRip LLC',
+    '--icon', 'SN12C.App\Assets\SN12C.ico', '--runtime', $Runtime, '--outputDir', $ReleasesDir
+)
+if ($ReleaseNotes) { $Pack += '--releaseNotes', (Resolve-Path $ReleaseNotes).Path }
+
+$SignTool = $null
 if (-not $NoSign) {
     $SignTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" -ErrorAction SilentlyContinue |
         Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
@@ -99,15 +124,27 @@ if (-not $NoSign) {
         ExcludeCredentials     = @('ManagedIdentityCredential', 'WorkloadIdentityCredential')
     } | ConvertTo-Json | Set-Content $Metadata -Encoding utf8
 
+    # The packaging tool signs the app's own files, its updater and the installer, by
+    # running this once for each batch of files. signtool is found on the path so that
+    # the command has no quoted program name for the tool to trip over.
     $env:AZURE_TENANT_ID = $Tenant
-    Write-Host "==> Signing as $CertificateProfile ($SigningAccount)"
-    Invoke-Checked 'Signing' {
-        & $SignTool.FullName sign /v /fd SHA256 /tr $TimestampServer /td SHA256 /dlib $Dlib /dmdf $Metadata $Exe
-    }
-    Invoke-Checked 'Checking the signature' { & $SignTool.FullName verify /pa $Exe }
+    $env:Path = "$($SignTool.DirectoryName);$env:Path"
+    $Pack += '--signTemplate',
+        "signtool.exe sign /fd SHA256 /tr $TimestampServer /td SHA256 /dlib `"$Dlib`" /dmdf `"$Metadata`" {{file...}}",
+        # One batch for all the app's files means one sign-in for them, not several.
+        '--signParallel', '500'
+    Write-Host "==> Packaging and signing as $CertificateProfile ($SigningAccount)"
+} else {
+    Write-Host '==> Packaging'
 }
+Invoke-Checked 'Packaging' { dotnet vpk @Pack }
 
-$Zip = Join-Path $OutDir "$Name.zip"
-Compress-Archive -Path $Exe -DestinationPath $Zip -Force
-if ($NoSign) { Write-Host '==> Not signed.' }
-Write-Host "==> $Zip"
+$Setup = Join-Path $ReleasesDir "$PackId-win-Setup.exe"
+$Full = Join-Path $ReleasesDir "$PackId-$Version-full.nupkg"
+foreach ($File in $Setup, $Full) { if (-not (Test-Path $File)) { throw "Packaging left no $File." } }
+if ($SignTool) {
+    Invoke-Checked 'Checking the installer''s signature' { & $SignTool.FullName verify /pa /q $Setup }
+} else {
+    Write-Host '==> Not signed.'
+}
+Write-Host "==> $Setup"

@@ -27,7 +27,8 @@ firmware or other HP code, and it is not a product of, or affiliated with, Hewle
 ## Using it
 
 - **Move it** by dragging anywhere on the case.
-- **Right-click** for the menu: About, Minimize, Key Click and Quit (Ctrl+W).
+- **Right-click** for the menu: About, Check for Updates, Minimize, Key Click and Quit
+  (Ctrl+W).
 - **Type on the keyboard.** Digits, `.`, `+`, `-`, `*` and `/` are their own keys; Enter is
   `ENTER`, Backspace or Delete is `CLx`, and Space is `R/S`. `f` and `g` are the shift keys,
   `s` is `STO`, `r` is `RCL`, `e` is `EEX` and `n` is `CHS`. Holding a key holds the
@@ -57,7 +58,6 @@ the flip and running a program.
 
 ## Not done yet
 
-- No installer and no automatic updates; a release is a zip with the exe in it.
 - No screen-reader support.
 - Arial stands in for the Mac version's Helvetica, so the legends are close to the Mac's
   but not identical.
@@ -88,11 +88,23 @@ to press first:
 dotnet run --project SN12C.App -- --render Screenshots d1 d2 d3 d4 d5 dot d6 d8 enter
 ```
 
+## Updates
+
+An installed copy looks for a newer version a few seconds after it starts and once a day
+after that. It downloads what it finds and installs it when the calculator is next
+closed. **Check for Updates** in the menu looks at once and offers to restart. A copy run
+from a build folder has no updater, and its menu has no such command.
+
+The calculator's memory and settings are kept in `%APPDATA%\SN12C`, apart from the
+installed app, so they survive updates and reinstalling.
+
 ## Release builds
 
-`build-release.ps1` runs the tests, publishes `SN12C.exe` as a single self-contained file
-that needs no .NET where it runs, signs it with Azure Artifact Signing, and zips it into
-`artifacts`. The prerequisites for signing are listed at the top of the script.
+Releases are packaged with [Velopack](https://velopack.io) and signed with Azure Artifact
+Signing. Each script lists its one-time prerequisites at the top.
+
+`build-release.ps1` runs the tests and builds a signed installer into `artifacts\releases`
+without publishing anything. The installed app carries its own .NET.
 
 ```powershell
 .\build-release.ps1
@@ -101,6 +113,18 @@ that needs no .NET where it runs, signs it with Azure Artifact Signing, and zips
 ```powershell
 .\build-release.ps1 -NoSign
 ```
+
+`release.ps1` publishes a release: it needs a clean, pushed checkout and release notes in
+`ReleaseNotes\<version>.md`, builds as above, uploads the installer, the update packages
+and the feed to Cloudflare R2, tags the commit and creates the GitHub release. With no
+version it takes the next patch after the published one.
+
+```powershell
+.\release.ps1 0.1.1
+```
+
+To try an update before publishing it, point an installed copy at a folder of packages
+with the `SN12C_UPDATE_FEED` environment variable.
 
 ## License
 

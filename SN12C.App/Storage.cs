@@ -23,13 +23,14 @@ internal sealed class Settings
 }
 
 /// <summary>
-/// The app's files, in its own folder under the user's local application data:
-/// the calculator's continuous memory, and the settings.
+/// The app's files, in its own folder under the user's application data: the calculator's
+/// continuous memory, and the settings. The folder is apart from the one the app is
+/// installed in, which is replaced by every update and removed when the app is.
 /// </summary>
 internal static class Storage
 {
     private static readonly string Folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SN12C");
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SN12C");
     private static readonly string StateFile = Path.Combine(Folder, "state.json");
     private static readonly string SettingsFile = Path.Combine(Folder, "settings.json");
 

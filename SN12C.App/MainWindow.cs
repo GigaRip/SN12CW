@@ -13,6 +13,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Media;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -51,6 +52,8 @@ internal sealed class MainWindow : Window
     private readonly CalculatorModel model;
     private readonly Settings settings;
     private readonly Action<Settings> saveSettings;
+    private readonly Updater? updater;
+    private MenuItem? updateItem;
     private readonly FrontView front = new();
     private readonly BackView back = new();
     private readonly Grid frontHolder = new();
@@ -79,11 +82,14 @@ internal sealed class MainWindow : Window
     internal bool ShowingBack => showingBack;
 
     /// <param name="saveSettings">Keeps the settings between launches.</param>
-    public MainWindow(CalculatorModel model, Settings settings, Action<Settings> saveSettings)
+    /// <param name="updater">Looks for newer versions; left out, the window never asks.</param>
+    public MainWindow(
+        CalculatorModel model, Settings settings, Action<Settings> saveSettings, Updater? updater = null)
     {
         this.model = model;
         this.settings = settings;
         this.saveSettings = saveSettings;
+        this.updater = updater;
 
         Title = "SN-12C";
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/SN12C;component/Assets/SN12C.ico"));
@@ -199,7 +205,79 @@ internal sealed class MainWindow : Window
         };
         var quit = new MenuItem { Header = "Quit SN-12C", InputGestureText = "Ctrl+W" };
         quit.Click += (_, _) => Close();
-        return new ContextMenu { Items = { about, minimize, new Separator(), keyClick, new Separator(), quit } };
+        var menu = new ContextMenu { Items = { about, minimize, new Separator(), keyClick, new Separator(), quit } };
+        if (updater is { IsAvailable: true })
+        {
+            updateItem = new MenuItem();
+            updateItem.Click += async (_, _) => await CheckForUpdates();
+            menu.Items.Insert(1, updateItem);
+            updater.BecameReady += NameUpdateItem;
+            NameUpdateItem();
+            Loaded += async (_, _) => await WatchForUpdates();
+        }
+        return menu;
+    }
+
+    // ---- Updates ----
+
+    private void NameUpdateItem()
+    {
+        if (updateItem == null || updater == null) return;
+        updateItem.Header = updater.ReadyVersion is { } version
+            ? $"Restart to Update to {version}"
+            : "Check for Updates…";
+    }
+
+    /// <summary>
+    /// Looks quietly soon after launch and once a day after that. A version found is
+    /// downloaded and goes in when the calculator is next closed; nothing interrupts.
+    /// </summary>
+    private async Task WatchForUpdates()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        while (updater is { ReadyVersion: null })
+        {
+            await updater.Check();
+            await Task.Delay(TimeSpan.FromDays(1));
+        }
+    }
+
+    /// <summary>The menu command: looks now and says what it found.</summary>
+    private async Task CheckForUpdates()
+    {
+        if (updater == null || updateItem == null) return;
+        updateItem.IsEnabled = false;
+        var outcome = await updater.Check();
+        updateItem.IsEnabled = true;
+        var current = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+        switch (outcome)
+        {
+            case UpdateOutcome.Current:
+                MessageBox.Show(
+                    this, $"SN-12C {current} is the newest version.", "SN-12C",
+                    MessageBoxButton.OK, MessageBoxImage.None);
+                break;
+            case UpdateOutcome.Failed:
+                MessageBox.Show(
+                    this, $"SN-12C couldn't check for updates.\n\n{updater.Failure}", "SN-12C",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                break;
+            case UpdateOutcome.Ready:
+                var notes = updater.ReadyNotes;
+                var answer = MessageBox.Show(
+                    this,
+                    $"SN-12C {updater.ReadyVersion} is ready to install. You have {current}.\n\n"
+                    + (notes.Length > 0 ? notes + "\n\n" : "")
+                    + "Restart SN-12C now? Otherwise it is installed when you quit.",
+                    "SN-12C", MessageBoxButton.YesNo, MessageBoxImage.None);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    // Closing the usual way keeps the settings; the swap happens once the app has gone.
+                    updater.RestartAfterwards = true;
+                    Close();
+                }
+                break;
+        }
     }
 
     private void ShowAbout()

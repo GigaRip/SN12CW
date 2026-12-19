@@ -59,6 +59,7 @@ coverage*.info
 
 # Local settings
 .env
+.wrangler/
 .claude/settings.local.json
 
 # Windows
