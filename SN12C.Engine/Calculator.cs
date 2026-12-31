@@ -299,7 +299,7 @@ public sealed partial class Calculator
                     Pc = op.Arg;
                     break;
                 case OpKind.Sst:
-                    FinancialPending = false;
+                    // A financial key left ready to calculate stays ready for the stepped line.
                     Transient = TransientDisplay.OfLine(NextLine);
                     HeldAction = HeldKey.Step;
                     break;
@@ -336,7 +336,8 @@ public sealed partial class Calculator
                     Compound = !Compound;
                     break;
                 case OpKind.Fn when op.Fn == Fn.RunStop:
-                    FinancialPending = false;
+                    // As with SST, a financial key left ready to calculate stays ready for the
+                    // line the program starts on.
                     EndEntry();
                     Transient = TransientDisplay.OfLine(NextLine);
                     HeldAction = HeldKey.Run;

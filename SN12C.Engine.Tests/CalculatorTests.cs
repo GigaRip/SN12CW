@@ -370,4 +370,248 @@ public class ProgramTests
         Assert.Equal("0.00", m.Press("SST"));
         Assert.Equal("0.00", m.Press("SST"));
     }
+
+    [Fact]
+    public void ATestThatFailsAtTheKeyboardSkipsALine()
+    {
+        var m = new Machine();
+        m.Press("f R/S f Rdn 1 2 3 f R/S g Rdn 01");
+        // x is 5, so x=0 fails and line 01 is passed over.
+        m.Press("5 g CLx");
+        Assert.Equal(2, m.Calculator.Pc);
+        // x=0 holds, and the program stays where it is.
+        m.Press("0 g CLx");
+        Assert.Equal(2, m.Calculator.Pc);
+        // 5 is not less than or equal to 3.
+        m.Press("3 ENTER 5 g x<>y");
+        Assert.Equal(3, m.Calculator.Pc);
+        Assert.Equal("03-      3", m.Press("f R/S"));
+    }
+
+    [Fact]
+    public void ASkipFromTheLastLineGoesToLineZeroAndOnToLineOne()
+    {
+        var m = new Machine();
+        m.Press("f R/S f Rdn 1 2 3 f R/S g Rdn 08 5 g CLx");
+        Assert.Equal(0, m.Calculator.Pc);
+        m.Press("g CLx");
+        Assert.Equal(1, m.Calculator.Pc);
+        // SST then shows and runs the line the skip stopped on.
+        Assert.Equal("02-      2", m.Hold("g CLx SST"));
+    }
+
+    [Fact]
+    public void ClearRegSendsTheProgramToLineZero()
+    {
+        var m = new Machine();
+        m.Press("f R/S f Rdn 1 2 3 f R/S g Rdn 02 f CLx");
+        Assert.Equal(0, m.Calculator.Pc);
+        Assert.Equal("00-", m.Press("f R/S"));
+    }
+
+    [Fact]
+    public void ClearRegDoesNothingInProgramMode()
+    {
+        var m = new Machine();
+        m.Press("7 STO 1 9 n 4 ENTER 5 ENTER 6");
+        Assert.Equal("00-", m.Press("f R/S f CLx"));
+        Assert.Equal("6.00", m.Press("f R/S"));
+        Assert.Equal("5.00", m.Press("x<>y"));
+        Assert.Equal("7.00", m.Press("RCL 1"));
+        Assert.Equal("9.00", m.Press("RCL n"));
+    }
+
+    [Fact]
+    public void APointInsideGTOGoesToTheLineByHand()
+    {
+        var m = new Machine();
+        // In Run mode the point starts no number, and the GTO still takes its second digit.
+        Assert.Equal("3.00", m.Press("3 ENTER g Rdn 0 . 7"));
+        Assert.Equal(7, m.Calculator.Pc);
+        // In Program mode it makes GTO . of it: the program moves, and no line goes in.
+        Assert.Equal("04-43,33 00", m.Press("f R/S f Rdn 1 g Rdn 0 . 4"));
+        Assert.Equal("01-      1", m.Press("g Rdn . 0 . 1"));
+    }
+
+    [Fact]
+    public void ASteppedFinancialKeyCalculatesAfterASteppedStore()
+    {
+        var m = new Machine();
+        // 01 6, 02 0, 03 n, 04 PMT. PMT straight after n being stored works out the payment.
+        m.Press("f R/S f Rdn 6 0 n PMT f R/S");
+        Assert.Equal("60.00", m.Press("SST SST SST"));
+        Assert.Equal("0.00", m.Press("SST"));
+        Assert.Equal("0.00", m.Press("RCL PMT"));
+        // And when R/S carries on from the store.
+        m.Press("f CLx f R/S f Rdn 6 0 n PMT f R/S SST SST SST R/S");
+        Assert.Equal("0.00", m.Press("RCL PMT"));
+    }
+
+    [Fact]
+    public void RecallGRunStopRecallsNothing()
+    {
+        var m = new Machine();
+        // With n at zero the stack lifts and X stays: 6, 6 and 8, then the 7 lifts it again.
+        Assert.Equal("6.00", m.Press("8 ENTER 6 RCL g R/S"));
+        Assert.Equal("6.00", m.Press("7 x<>y"));
+        Assert.Equal("7.00", m.Press("Rdn"));
+        Assert.Equal("6.00", m.Press("Rdn"));
+        // It checks n as RCL g CFj does.
+        Assert.Equal("Error 6", m.Press("21 n RCL g R/S"));
+        // In a program it is a line of its own, not an R/S.
+        Assert.Equal("02-45,43 31", m.Press("CLx f R/S f Rdn 1 RCL g R/S"));
+    }
+
+    [Fact]
+    public void ARunningProgramStopsOnALineThatOverflows()
+    {
+        var m = new Machine();
+        m.Press("f R/S f Rdn * 7 f R/S");
+        Assert.Equal("9.999999 99", m.Press("9 EEX 60 ENTER ENTER R/S"));
+        // It stops on the line itself, and R/S would try it again.
+        Assert.Equal("01-     20", m.Press("f R/S"));
+        Assert.Equal("9.999999 99", m.Press("f R/S R/S"));
+        // 70! is past the largest number too.
+        m = new Machine();
+        Assert.Equal("9.999999 99", m.Press("f R/S f Rdn 70 g 3 7 f R/S R/S"));
+        Assert.Equal("03-  43  3", m.Press("f R/S"));
+        // At the keyboard nothing stops: the next number goes in as usual.
+        m = new Machine();
+        Assert.Equal("7.", m.Press("9 EEX 60 ENTER 9 EEX 60 * 7"));
+    }
+}
+
+// The financial functions at their edges, as the firmware has them.
+public class FinancialEdgesTests
+{
+    [Fact]
+    public void TwelveTimesAndTwelveDivideLeaveLastXAlone()
+    {
+        var m = new Machine();
+        Assert.Equal("60.00", m.Press("3 ENTER 4 + 5 g n"));
+        Assert.Equal("4.00", m.Press("g ENTER"));
+        m = new Machine();
+        Assert.Equal("0.42", m.Press("3 ENTER 4 + 5 g i"));
+        Assert.Equal("4.00", m.Press("g ENTER"));
+    }
+
+    [Fact]
+    public void StraightLineLongAfterTheLifeIsZero()
+    {
+        var m = new Machine();
+        Assert.Equal("0.00", m.Press("1 EEX 8 n f %T"));
+        Assert.Equal("0.00", m.Press("5 n 1000 PV 1 EEX 30 f %T"));
+    }
+
+    [Fact]
+    public void AFinancialKeyStillCalculatesAfterDepreciation()
+    {
+        var m = new Machine();
+        // SL straight after PV is stored leaves FV ready to be worked out.
+        Assert.Equal("0.62", m.Press("8 n 5 PV f %T"));
+        Assert.Equal("-5.00", m.Press("FV"));
+        // A number keyed in between makes FV a store, as ever.
+        m = new Machine();
+        Assert.Equal("0.62", m.Press("8 n 5 PV 3 f %T"));
+        Assert.Equal("0.62", m.Press("FV"));
+    }
+
+    [Fact]
+    public void SumOfTheYearsDigitsLeavesANumberInPMT()
+    {
+        var m = new Machine();
+        // A life of 8.25 years leaves 8 + 2 × 0.25.
+        Assert.Equal("1.08", m.Press("8.25 n 5 PV 3 PMT 1 f D%"));
+        Assert.Equal("8.50", m.Press("RCL PMT"));
+        // Past the asset's life PMT is left alone.
+        m = new Machine();
+        Assert.Equal("0.00", m.Press("2 n 5 PV 3 PMT 9 f D%"));
+        Assert.Equal("3.00", m.Press("RCL PMT"));
+    }
+
+    [Fact]
+    public void ALifeOfTenDigitsIsRefused()
+    {
+        var m = new Machine();
+        Assert.Equal("Error 5", m.Press("1 EEX 10 n 5 PV 2 f %T"));
+        Assert.Equal("0.00", m.Press("CLx 1 EEX 9 n 2 f %T"));
+    }
+
+    [Fact]
+    public void TwelveTimesPastTheLargestNumberIsErrorOne()
+    {
+        var m = new Machine();
+        Assert.Equal("Error 1", m.Press("9 EEX 99 g n"));
+        // The next number keyed in replaces X, and n is left alone.
+        Assert.Equal("9.000000 99", m.Press("2"));
+        Assert.Equal("0.00", m.Press("x<>y"));
+        Assert.Equal("0.00", m.Press("RCL n"));
+    }
+
+    [Fact]
+    public void PercentOfATotalKeepsATinyAnswer()
+    {
+        var m = new Machine();
+        Assert.Equal("3.333333-99", m.Press("3 CHS EEX 50 ENTER 1 CHS EEX 50 CHS %T"));
+    }
+
+    [Fact]
+    public void AmortizingAFractionOfAPaymentIsRefused()
+    {
+        var m = new Machine();
+        m.Press("5 i 1000 PV 50 CHS PMT");
+        Assert.Equal("Error 5", m.Press("2.5 f n"));
+        Assert.Equal("-100.00", m.Press("CLx 2 f n"));
+        Assert.Equal("1,000.00", m.Press("RCL PV"));
+    }
+
+    [Fact]
+    public void AmortizingAtARateOfMinusOneHundredLeavesTwoZeros()
+    {
+        var m = new Machine();
+        Assert.Equal("Error 5", m.Press("100 CHS i 1000 PV 3 ENTER 4 ENTER 7 f n"));
+        Assert.Equal("0.00", m.Press("CLx"));
+        Assert.Equal("0.00", m.Press("x<>y"));
+        Assert.Equal("7.00", m.Press("Rdn Rdn"));
+    }
+
+    [Fact]
+    public void AmortizingAfterSigmaPlusLosesTheNumberOfPayments()
+    {
+        var m = new Machine();
+        // Σ+ disables stack lift, so the principal replaces the 1 it left in X.
+        Assert.Equal("-50.00", m.Press("5 i 1000 PV 50 CHS PMT 7 ENTER 8 ENTER 3 S+ f n"));
+        Assert.Equal("0.00", m.Press("x<>y"));
+        Assert.Equal("8.00", m.Press("Rdn Rdn"));
+        Assert.Equal("7.00", m.Press("Rdn"));
+    }
+
+    [Fact]
+    public void AmortizingRoundsTheBalanceAsTheDisplayShowsIt()
+    {
+        var m = new Machine();
+        // 7.93 is taken as 8, so the interest at 44% is 4 and not 3.
+        Assert.Equal("-4.", m.Press("f 0 44 i 7.93 PV 8 CHS PMT 1 f n"));
+        Assert.Equal("-4.", m.Press("x<>y"));
+        Assert.Equal("4.", m.Press("RCL PV"));
+    }
+
+    [Fact]
+    public void AmortizedInterestTakesThePaymentsSignWhenItRoundsToNothing()
+    {
+        var m = new Machine();
+        Assert.Equal("-0.5", m.Press("g 7 f 0 267 n 16 i 3.55 PV PMT"));
+        Assert.Equal("-10.", m.Press("8 f n"));
+    }
+
+    // The HP-12C works through any number of payments, at about six a second. SN-12C
+    // stops at ten million, which would take the real one nineteen days.
+    [Fact]
+    public void AmortizingMoreThanTenMillionPaymentsIsRefused()
+    {
+        var m = new Machine();
+        m.Press("5 i 10000 PV 200 CHS PMT");
+        Assert.Equal("Error 5", m.Press("1 EEX 9 f n"));
+        Assert.Equal("-7,175.14", m.Press("CLx 12 f n"));
+    }
 }

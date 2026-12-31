@@ -57,13 +57,7 @@ public sealed partial class Calculator
                 DayMonthYear = false;
                 break;
             case OpKind.Fn when op.Fn == Fn.ClearRegisters:
-                try
-                {
-                    Perform(op);
-                }
-                catch (EngineException)
-                {
-                }
+                // CLEAR REG does nothing in Program mode, and is not a line either.
                 break;
             case OpKind.Sto when op.Arith != null && op.Arg > 4:
                 // Storage arithmetic on a register that cannot take it is refused as it is keyed.
@@ -134,9 +128,12 @@ public sealed partial class Calculator
                 EndEntry();
                 Running = false;
             }
-            else
+            else if (Perform(op, inProgram: true) && Running)
             {
-                Perform(op, inProgram: true);
+                // A running program stops on a line whose answer is past the largest number,
+                // with that number on the display.
+                Pc = line;
+                Running = false;
             }
         }
         catch (CalcError failure)
@@ -171,6 +168,15 @@ public sealed partial class Calculator
     private void SkipLine()
     {
         Pc = Pc == Program.Count + 1 ? 1 : Pc + 1;
+    }
+
+    /// <summary>
+    /// A test that fails when keyed in Run mode passes over a line too: the program moves
+    /// on by one, from the last line to line 00 and from line 00 to line 01.
+    /// </summary>
+    private void SkipLineFromKeyboard()
+    {
+        Pc = Pc >= Program.Count ? 0 : Pc + 1;
     }
 
     // ---- Program lines ----

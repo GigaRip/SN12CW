@@ -590,16 +590,45 @@ public sealed partial class Calculator
 
     // ---- Amortization and simple interest ----
 
-    /// <summary>AMORT: the interest and the principal paid over the number of payments in X.</summary>
-    private void Amortize()
+    /// <summary>
+    /// The most payments AMORT will work through. The HP-12C takes any number and works
+    /// through them at about six a second, so this many would keep it busy for nineteen days.
+    /// </summary>
+    private const long MostPayments = 10_000_000;
+
+    /// <summary>
+    /// AMORT: the interest and the principal paid over the number of payments in X. It
+    /// returns whether any amount went past the largest number.
+    /// </summary>
+    private bool Amortize()
     {
-        if (X.Negative || X.IntegerPart.IntegerMagnitude is not >= 1) throw new CalcError(5);
-        var payments = X.IntegerPart.IntegerMagnitude!.Value;
+        if (X.Negative || !X.IsInteger || X.IsZero) throw new CalcError(5);
+        // A rate of -100% or below is refused, as the other financial functions refuse it,
+        // but only after two zeros have gone into the stack where the answers would.
+        if (DecimalFloat.Compare(Financial[1], DecimalFloat.FromInt(-100)) <= 0)
+        {
+            Push(DecimalFloat.Zero);
+            Push(DecimalFloat.Zero);
+            throw new CalcError(5);
+        }
+        var count = X.IntegerMagnitude;
+        if (count == null || count.Value > MostPayments) throw new CalcError(5);
+        var payments = count.Value;
         var rate = DecimalFloat.Divide(Financial[1], DecimalFloat.FromInt(100))?.Value ?? DecimalFloat.Zero;
         // The payment is taken as the display shows it.
         var payment = RoundedForDisplay(Financial[3]);
-        var remaining = Financial[2];
+        // The balance is taken as the display shows it too.
+        var remaining = RoundedForDisplay(Financial[2]);
         DecimalFloat interestPaid = DecimalFloat.Zero, principalPaid = DecimalFloat.Zero;
+        var overflowed = false;
+
+        // The value of a sum or product, noting whether it overflowed.
+        DecimalFloat Noted((DecimalFloat Value, bool Overflow) result)
+        {
+            if (result.Overflow) overflowed = true;
+            return result.Value;
+        }
+
         for (long index = 0; index < payments; index++)
         {
             // With payments at the beginning, the first one of all carries no interest.
@@ -609,21 +638,22 @@ public sealed partial class Calculator
             // which matters once the sums are too long for ten digits.
             var interest = free
                 ? DecimalFloat.Zero
-                : RoundedForDisplay(DecimalFloat.Multiply(remaining, rate).Value);
-            var principal = DecimalFloat.Add(payment, interest).Value;
-            remaining = RoundedForDisplay(DecimalFloat.Add(remaining, principal).Value);
+                : RoundedForDisplay(Noted(DecimalFloat.Multiply(remaining, rate)));
+            var principal = Noted(DecimalFloat.Add(payment, interest));
+            remaining = RoundedForDisplay(Noted(DecimalFloat.Add(remaining, principal)));
             // The interest is totalled as an amount, and shown with the payment's sign.
-            interestPaid = DecimalFloat.Add(interestPaid, interest.Magnitude).Value;
-            principalPaid = DecimalFloat.Add(principalPaid, principal).Value;
+            interestPaid = Noted(DecimalFloat.Add(interestPaid, interest.Magnitude));
+            principalPaid = Noted(DecimalFloat.Add(principalPaid, principal));
         }
-        if (payment.Negative) interestPaid = interestPaid.Negated;
+        // The sign is the payment's own, even when the payment rounds to nothing.
+        if (Financial[3].Negative) interestPaid = interestPaid.Negated;
         Financial[0] = DecimalFloat.Add(Financial[0], DecimalFloat.FromInt(payments)).Value;
         Financial[2] = remaining;
-        // The number of payments and what was in Y move up to make room.
-        T = Y;
-        Z = X;
-        X = interestPaid;
-        Y = principalPaid;
+        // The principal and then the interest go in as two numbers recalled would, so the
+        // number of payments stays in Z unless stack lift was disabled, as after ENTER or Σ+.
+        Push(principalPaid);
+        Push(interestPaid);
+        return overflowed;
     }
 
     /// <summary>
@@ -783,14 +813,20 @@ public sealed partial class Calculator
     private void Depreciation(Fn method)
     {
         DD life = FinancialDD(0), cost = FinancialDD(2), salvage = FinancialDD(4), factor = FinancialDD(1);
-        if (life.IsNegative || life.IsZero || X.Negative || X.IsZero || !X.IsInteger
-            || X.IntegerMagnitude is not <= 100_000)
-        {
-            throw new CalcError(5);
-        }
-        var year = X.IntegerMagnitude!.Value;
+        if (life.IsNegative || life.IsZero || X.Negative || X.IsZero || !X.IsInteger) throw new CalcError(5);
+        // A year too large to count is long after any life there can be.
+        var year = X.IntegerMagnitude ?? long.MaxValue;
+        // Declining balance is worked out a year at a time, so it alone has a limit, the one
+        // AMORT has, and only for years inside the asset's life: later ones have nothing
+        // left to take.
+        var insideLife = new DD((double)(year - 1)) < life;
+        if (method == Fn.DecliningBalance && year > MostPayments && insideLife) throw new CalcError(5);
+        // A life of ten digits or more is refused.
+        if (!(life < new DD(1e10))) throw new CalcError(5);
         DD whole = life.Truncated, part = life - whole;
         var yearsSum = (whole + DD.One) * (whole + new DD(2) * part) / new DD(2);
+        // SOYD leaves one factor of that sum in PMT, unless the asset's life is already over.
+        if (method == Fn.SumOfYears && insideLife) Financial[3] = Rounded(whole + new DD(2) * part);
 
         // What is left to depreciate after so many years.
         DD Remaining(long years)

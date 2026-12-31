@@ -12,9 +12,13 @@ namespace SN12C.Engine;
 /// <summary>What each instruction does.</summary>
 public sealed partial class Calculator
 {
-    /// <summary>Executes an instruction, from the keyboard or from a program line.</summary>
-    public void Perform(Op op, bool inProgram = false)
+    /// <summary>
+    /// Executes an instruction, from the keyboard or from a program line. It returns
+    /// whether the answer went past the largest number, which stops a running program.
+    /// </summary>
+    public bool Perform(Op op, bool inProgram = false)
     {
+        var overflowed = false;
         var solving = FinancialPending;
         FinancialPending = false;
         switch (op.Kind)
@@ -109,6 +113,13 @@ public sealed partial class Calculator
                 EndEntry();
                 Push(FlowCounts[FlowIndex()]);
                 break;
+            case OpKind.RclNothing:
+                // With n at zero the stack lifts as for a recall, and X stays as it was. With
+                // n at one or more the HP-12C does not come back, which is not copied here.
+                EndEntry();
+                FlowIndex();
+                Push(X);
+                break;
             case OpKind.Fix:
                 EndEntry();
                 Places = op.Arg;
@@ -119,9 +130,10 @@ public sealed partial class Calculator
                 Scientific = true;
                 break;
             case OpKind.Fn:
-                Function(op.Fn, solving, inProgram);
+                Function(op.Fn, solving, inProgram, ref overflowed);
                 break;
         }
+        return overflowed;
     }
 
     /// <summary>X rounded to what the display shows, as RND and AMORT round.</summary>
@@ -129,13 +141,20 @@ public sealed partial class Calculator
         // With an exponent showing, nothing is rounded.
         Scientific ? value : value.RoundedToDecimalPlaces(Places);
 
-    private static DecimalFloat Result(Firmware.RealResult real)
+    private static DecimalFloat Result(Firmware.RealResult real, ref bool overflowed)
     {
         if (real.Error is { } code) throw new CalcError(code);
+        if (real.Overflow) overflowed = true;
         return real.Value;
     }
 
-    private void Function(Fn fn, bool solving, bool inProgram)
+    private static DecimalFloat Result((DecimalFloat Value, bool Overflow) sum, ref bool overflowed)
+    {
+        if (sum.Overflow) overflowed = true;
+        return sum.Value;
+    }
+
+    private void Function(Fn fn, bool solving, bool inProgram, ref bool overflowed)
     {
         if (fn.Financial() is { } financialIndex)
         {
@@ -147,48 +166,44 @@ public sealed partial class Calculator
         switch (fn)
         {
             case Fn.Add:
-                Binary(DecimalFloat.Add(Y, X).Value);
+                Binary(Result(DecimalFloat.Add(Y, X), ref overflowed));
                 break;
             case Fn.Subtract:
-                Binary(DecimalFloat.Subtract(Y, X).Value);
+                Binary(Result(DecimalFloat.Subtract(Y, X), ref overflowed));
                 break;
             case Fn.Multiply:
-                Binary(DecimalFloat.Multiply(Y, X).Value);
+                Binary(Result(DecimalFloat.Multiply(Y, X), ref overflowed));
                 break;
             case Fn.Divide:
             {
                 var quotient = DecimalFloat.Divide(Y, X) ?? throw new CalcError(0);
-                Binary(quotient.Value);
+                Binary(Result(quotient, ref overflowed));
                 break;
             }
             case Fn.Power:
-                Binary(Result(Firmware.RealPower(Y, X)));
+                Binary(Result(Firmware.RealPower(Y, X), ref overflowed));
                 break;
             case Fn.Reciprocal:
-                Unary(Result(Firmware.RealReciprocal(X)));
+                Unary(Result(Firmware.RealReciprocal(X), ref overflowed));
                 break;
             case Fn.Sqrt:
-                Unary(Result(Firmware.RealSqrt(X)));
+                Unary(Result(Firmware.RealSqrt(X), ref overflowed));
                 break;
             case Fn.Exp:
-                Unary(Result(Firmware.RealExp(X)));
+                Unary(Result(Firmware.RealExp(X), ref overflowed));
                 break;
             case Fn.Ln:
-                Unary(Result(Firmware.RealLn(X)));
+                Unary(Result(Firmware.RealLn(X), ref overflowed));
                 break;
             case Fn.Percent:
-                Unary(Result(Firmware.RealPercent(Y, X)));
+                Unary(Result(Firmware.RealPercent(Y, X), ref overflowed));
                 break;
             case Fn.PercentChange:
-                Unary(Result(Firmware.RealPercentChange(Y, X)));
+                Unary(Result(Firmware.RealPercentChange(Y, X), ref overflowed));
                 break;
             case Fn.PercentTotal:
-            {
-                // Divided first, so that a total too large to show overflows as the original's does.
-                var quotient = DecimalFloat.Divide(X, Y) ?? throw new CalcError(0);
-                Unary(DecimalFloat.Multiply(quotient.Value, DecimalFloat.FromInt(100)).Value);
+                Unary(Result(Firmware.RealPercentTotal(Y, X), ref overflowed));
                 break;
-            }
             case Fn.Frac:
                 Unary(X.FractionalPart);
                 break;
@@ -201,8 +216,15 @@ public sealed partial class Calculator
             case Fn.Factorial:
                 if (!X.IsInteger || X.Negative) throw new CalcError(0);
                 // Past 69! the answer is the largest number there is.
-                if (X.IntegerMagnitude is <= 69) Unary(Result(Firmware.RealFactorial(X)));
-                else Unary(DecimalFloat.Largest);
+                if (X.IntegerMagnitude is <= 69)
+                {
+                    Unary(Result(Firmware.RealFactorial(X), ref overflowed));
+                }
+                else
+                {
+                    Unary(DecimalFloat.Largest);
+                    overflowed = true;
+                }
                 break;
             case Fn.RollDown:
                 (X, Y, Z, T) = (Y, Z, T, X);
@@ -214,11 +236,19 @@ public sealed partial class Calculator
                 Push(LastX);
                 break;
             case Fn.XLessEqualY:
-                if (inProgram && DecimalFloat.Compare(X, Y) > 0) SkipLine();
+                if (DecimalFloat.Compare(X, Y) > 0)
+                {
+                    if (inProgram) SkipLine();
+                    else SkipLineFromKeyboard();
+                }
                 lifts = null;
                 break;
             case Fn.XEqualZero:
-                if (inProgram && !X.IsZero) SkipLine();
+                if (!X.IsZero)
+                {
+                    if (inProgram) SkipLine();
+                    else SkipLineFromKeyboard();
+                }
                 lifts = null;
                 break;
             case Fn.Begin:
@@ -331,21 +361,40 @@ public sealed partial class Calculator
                 Z = DecimalFloat.Zero;
                 T = DecimalFloat.Zero;
                 LastX = DecimalFloat.Zero;
+                // It also sends the program back to line 00.
+                Pc = 0;
                 break;
 
             // Finance and the calendar.
             case Fn.TwelveTimes:
-                Unary(DecimalFloat.Multiply(X, DecimalFloat.FromInt(12)).Value);
+            {
+                // Past the largest number is Error 1, as for storage arithmetic, and the next
+                // number keyed in replaces X.
+                var years = DecimalFloat.Multiply(X, DecimalFloat.FromInt(12));
+                if (years.Overflow)
+                {
+                    LiftEnabled = false;
+                    throw new CalcError(1);
+                }
+                // 12× and 12÷ leave LSTx as it was.
+                var kept = LastX;
+                Unary(years.Value);
+                LastX = kept;
                 Financial[0] = X;
                 FinancialPending = true;
                 lifts = false;
                 break;
+            }
             case Fn.TwelveDivide:
+            {
+                var kept = LastX;
                 Unary(DecimalFloat.Divide(X, DecimalFloat.FromInt(12))?.Value ?? DecimalFloat.Zero);
+                LastX = kept;
                 Financial[1] = X;
                 FinancialPending = true;
                 lifts = false;
                 break;
+            }
             case Fn.FirstFlow:
                 Registers[0] = X;
                 FlowCounts[0] = DecimalFloat.One;
@@ -367,7 +416,7 @@ public sealed partial class Calculator
                 break;
             }
             case Fn.Amortize:
-                Amortize();
+                if (Amortize()) overflowed = true;
                 break;
             case Fn.Interest:
                 SimpleInterest();
@@ -406,7 +455,12 @@ public sealed partial class Calculator
             case Fn.StraightLine:
             case Fn.SumOfYears:
             case Fn.DecliningBalance:
+                // Depreciation that gives an answer leaves stack lift, and a financial key left
+                // ready to calculate, just as they were: straight after PV is stored, FV then
+                // works out FV.
                 Depreciation(fn);
+                FinancialPending = solving;
+                lifts = null;
                 break;
             case Fn.Date:
                 AddDays();

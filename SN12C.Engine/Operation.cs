@@ -115,6 +115,11 @@ public enum OpKind
     StoFinancial, RclFinancial,
     /// <summary>RCL g CFj and RCL g Nj.</summary>
     RclFlow, RclFlowCount,
+    /// <summary>
+    /// RCL g R/S, which the keyboard does not show: it checks n as RCL g CFj does and
+    /// recalls nothing.
+    /// </summary>
+    RclNothing,
     /// <summary>RCL g 12× and RCL g 12÷: n as years, and i as a yearly rate.</summary>
     RclYears, RclYearlyRate,
     Fix, Sci,
@@ -154,7 +159,8 @@ public readonly record struct Op(OpKind Kind, int Arg = 0, Arithmetic? Arith = n
     {
         OpKind.GotoLine or OpKind.Sst or OpKind.Bst or OpKind.ProgramMode or OpKind.ClearProgram
             or OpKind.ClearPrefix or OpKind.Memory or OpKind.Compound => true,
-        // D.MY and M.DY are set at once, even in Program mode. So is CLEAR REG carried out.
+        // D.MY and M.DY are set at once, even in Program mode. CLEAR REG is never a line
+        // either, and does nothing there.
         OpKind.Fn => Fn is Fn.DayMonthYear or Fn.MonthDayYear or Fn.ClearRegisters,
         _ => false,
     };
@@ -178,6 +184,7 @@ public readonly record struct Op(OpKind Kind, int Arg = 0, Arithmetic? Arith = n
         OpKind.RclYearlyRate => ["45", "43", "12"],
         OpKind.RclFlow => ["45", "43", "14"],
         OpKind.RclFlowCount => ["45", "43", "15"],
+        OpKind.RclNothing => ["45", "43", "31"],
         OpKind.Fix => ["42", Arg.ToString()],
         OpKind.Sci => ["42", "48"],
         OpKind.Gto => ["43", "33", DecimalFloat.Padded((ulong)Arg, 2)],
@@ -267,6 +274,7 @@ public readonly record struct Op(OpKind Kind, int Arg = 0, Arithmetic? Arith = n
                         Key.I => Parsed(Of(OpKind.RclYearlyRate)),
                         Key.Pmt => Parsed(Of(OpKind.RclFlow)),
                         Key.Fv => Parsed(Of(OpKind.RclFlowCount)),
+                        Key.Rs => Parsed(Of(OpKind.RclNothing)),
                         _ => Invalid,
                     };
                 }
@@ -294,12 +302,17 @@ public readonly record struct Op(OpKind Kind, int Arg = 0, Arithmetic? Arith = n
     /// <summary>g GTO and two digits, or g GTO, the point and two digits to go to a line by hand.</summary>
     private static (ParseKind, Op) ClassifyGoto(ReadOnlySpan<Key> keys)
     {
-        var digits = keys;
-        var byHand = digits.Length > 0 && digits[0] == Key.Dot;
-        if (byHand) digits = digits[1..];
+        // A decimal point anywhere among the digits makes it GTO . and is not a digit itself.
+        var byHand = false;
+        var digits = new List<Key>();
+        foreach (var key in keys)
+        {
+            if (key == Key.Dot) byHand = true;
+            else digits.Add(key);
+        }
         foreach (var key in digits)
             if (key.Digit() == null) return Invalid;
-        if (digits.Length != 2) return digits.Length < 2 ? Incomplete : Invalid;
+        if (digits.Count != 2) return digits.Count < 2 ? Incomplete : Invalid;
         var line = digits[0].Digit()!.Value * 10 + digits[1].Digit()!.Value;
         return Parsed(byHand ? GotoLine(line) : Gto(line));
     }

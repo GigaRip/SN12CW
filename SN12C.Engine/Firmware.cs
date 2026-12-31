@@ -713,6 +713,13 @@ public static partial class Firmware
     public static RealResult RealPercent(DecimalFloat y, DecimalFloat x) =>
         Real(x, n => Number.Multiply(new Number(y), n.Scaled(-2)));
 
+    /// <summary>
+    /// What percent x is of the total y: x / (y / 100). A zero y is Error 0. Only the
+    /// answer is held to the range, so a quotient too small to show does not lose it.
+    /// </summary>
+    public static RealResult RealPercentTotal(DecimalFloat y, DecimalFloat x) =>
+        Real(x, n => Number.Divide(n, new Number(y).Scaled(-2)));
+
     /// <summary>The percent difference of x from y: (x - y) / (y / 100). A zero y is Error 0.</summary>
     public static RealResult RealPercentChange(DecimalFloat y, DecimalFloat x) =>
         Real(x, n =>

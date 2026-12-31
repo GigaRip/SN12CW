@@ -33,6 +33,7 @@ public class FirmwareTests
     [InlineData("program-entry")]
     [InlineData("program-run")]
     [InlineData("statistics-past-the-range")]
+    [InlineData("skips-overflows-and-prefixes")]
     public void MatchesTheRecordedFirmware(string name)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", name + ".txt");

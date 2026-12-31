@@ -47,11 +47,11 @@ depreciation, and where the statistics are kept. Click the back to turn it face 
 The engine in `SN12C.Engine` is a file-for-file port of the Swift one, and it is tested
 against the same recordings. Those were made by running HP's own HP-12C firmware on a
 processor simulator and noting the display after every key; they hold only keys and the
-displays that resulted. `SN12C.Engine.Tests` replays all 3,720 sequences and compares
+displays that resulted. `SN12C.Engine.Tests` replays all 4,371 sequences and compares
 every display.
 
-The Mac project's README lists the two places where the engine is known to differ from
-the firmware. They apply here too.
+The Mac project's README lists the places where the engine is known to differ from the
+firmware. They apply here too.
 
 `SN12C.App.Tests` works the window itself: clicking keys, the PC keyboard, held keys,
 the flip and running a program.
