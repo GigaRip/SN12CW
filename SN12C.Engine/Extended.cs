@@ -57,8 +57,33 @@ public readonly record struct Extended(bool Negative, ulong Mantissa, int Expone
             var even = Exponent % 2 == 0;
             var radicand = (UInt128)Mantissa * DecimalFloat.Pow10(even ? 12 : 13);
             var root = DecimalFloat.IntegerSquareRoot(radicand);
-            return new Extended(false, (ulong)root, (Exponent - (even ? 0 : 1)) / 2);
+            return new Extended(false, (ulong)root, Halved(Exponent));
         }
+    }
+
+    /// <summary>
+    /// Half an exponent, as the HP-12C's square root works it out: five times the exponent
+    /// with its last digit dropped, in three digits of which 500 and up stand for negative
+    /// numbers. It is half the exponent, rounded down, from -500 to 249. Past that the
+    /// HP-12C goes wrong, and this goes wrong with it: 252 gives -74. Only the correlation
+    /// coefficient of very large or very small points takes such a root.
+    /// </summary>
+    private static int Halved(int exponent)
+    {
+        var digits = ((exponent % 1000) + 1000) % 1000;
+        // Twice the exponent, with what passes three digits kept in a fourth.
+        var low = 2 * digits % 1000;
+        var fourth = 2 * digits / 1000;
+        // Four times, in three digits only. A carry out of them turns the fourth digit into
+        // its nines complement.
+        var doubled = 2 * low;
+        low = doubled % 1000;
+        if (doubled >= 1000) fourth = 9 - fourth;
+        // Five times, and the carry of that goes into the fourth digit.
+        var sum = digits + low;
+        fourth = (fourth + sum / 1000) % 10;
+        var shifted = fourth * 100 + sum % 1000 / 10;
+        return shifted >= 500 ? shifted - 1000 : shifted;
     }
 
     public static Extended operator +(Extended a, Extended b)

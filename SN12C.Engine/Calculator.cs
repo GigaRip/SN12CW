@@ -178,7 +178,9 @@ public sealed partial class Calculator
         {
             case HeldKey.Step:
                 Step();
+                // SST takes one line and stops, and a PSE that was stepped is over with it.
                 Running = false;
+                Pausing = false;
                 break;
             case HeldKey.Run:
                 Running = true;

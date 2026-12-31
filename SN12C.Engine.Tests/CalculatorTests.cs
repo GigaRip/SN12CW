@@ -293,6 +293,33 @@ public class StatisticsTests
         var m = new Machine();
         Assert.Equal("Error 2", m.Press("f SST g 0"));
     }
+
+    [Fact]
+    public void CorrelationOfVeryLargePointsOverflows()
+    {
+        // The squares of these numbers are past the largest number, and r comes from the
+        // root of a number near 1E252. The HP-12C's square root halves an exponent of 250
+        // or more wrongly, which leaves r past the largest number as well.
+        var m = new Machine();
+        Assert.Equal("9.999999 99", m.Press("f SST 2.05 CHS EEX 55 ENTER 9.56 EEX 70 S+ 8.71 CHS EEX 3 g 2 x<>y"));
+        Assert.Equal("-9.999999 99", m.Press("f SST 4.62 EEX 90 ENTER 3.86 EEX 55 S+ 9.83 CHS EEX 13 g 2 x<>y"));
+    }
+
+    [Fact]
+    public void CorrelationOfVerySmallPointsUnderflows()
+    {
+        // The same fault with an exponent below -250 leaves r too small to hold.
+        var m = new Machine();
+        Assert.Equal("0.00", m.Press("f SST 1.22 CHS EEX 53 CHS ENTER 6.31 EEX 77 CHS S+ 4.90 EEX 56 g 2 x<>y"));
+    }
+
+    [Fact]
+    public void CorrelationOfLargePointsShortOfTheFault()
+    {
+        // Roots of numbers up to 1E249 are right, and r stays between -1 and 1.
+        var m = new Machine();
+        Assert.Equal("-1.00", m.Press("f SST 2 EEX 60 ENTER 3 EEX 60 S+ 5 g 2 x<>y"));
+    }
 }
 
 public class ProgramTests
@@ -306,6 +333,17 @@ public class ProgramTests
         Assert.Equal("03-43,33 00", m.Press("g Rdn 00"));
         Assert.Equal("10.00", m.Press("f R/S 5 R/S"));
         Assert.Equal("42.00", m.Press("21 R/S"));
+    }
+
+    [Fact]
+    public void ASteppedPauseDoesNotRunOn()
+    {
+        var m = new Machine();
+        // 01 PSE, 02 1, 03 +. Stepping the pause leaves the program stopped on line 02.
+        m.Press("f R/S f Rdn g R/S 1 + f R/S f Rdn");
+        Assert.Equal("5.00", m.Press("5 SST"));
+        Assert.Equal(2, m.Calculator.Pc);
+        Assert.False(m.Calculator.Pausing);
     }
 
     [Fact]
